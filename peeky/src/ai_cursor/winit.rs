@@ -12,7 +12,7 @@ use std::time::Instant;
 use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 #[cfg(not(target_os = "macos"))]
 use winit::window::WindowLevel;
 use winit::window::{Window, WindowAttributes, WindowId};
@@ -282,7 +282,7 @@ pub fn cursor(initial_x: i32, initial_y: i32) -> ! {
     let attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
     let attrs = platform::apply_window_attrs(attrs);
 
-    let event_loop = EventLoop::new().expect("EventLoop::new failed");
+    let event_loop = platform::event_loop();
     event_loop.set_control_flow(ControlFlow::Poll);
 
     // Initialize menu bar tray icon (macOS shows icon in top-right menu bar)
