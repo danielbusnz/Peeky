@@ -29,6 +29,9 @@ pub enum Intent {
     /// Multi-step desktop work: "go to youtube, search for X, play the
     /// top result, then fullscreen". Goes to the existing agent_loop.
     Agent,
+    /// Draw on the screen: "circle X", "draw an arrow to Y", "write Z on my
+    /// screen". Only `draw_cue` produces this; neither classifier knows it.
+    Draw,
     /// Reject class: out-of-distribution or garbled input the router should not
     /// act on. Only the local routelet classifier emits this (the Claude
     /// classifier's tool enum stays the five real intents). The orchestrator
@@ -61,6 +64,7 @@ impl Intent {
             Self::Chat => "chat",
             Self::Memory => "memory",
             Self::Agent => "agent",
+            Self::Draw => "draw",
             Self::None => "none",
         }
     }

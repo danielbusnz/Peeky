@@ -16,6 +16,23 @@ pub const AUDIO_PREROLL_MS: u64 = 0;
 /// ↓ faster EOS to Deepgram. risks clipping the final word.
 pub const AUDIO_POST_RELEASE_GRACE_MS: u64 = 200;
 
+/// How often to check whether the system's default mic changed. A change is
+/// followed once two checks in a row agree on it.
+/// ↑ less background work (Linux spawns pactl each time). slower to follow.
+/// ↓ picks up new headphones sooner.
+pub const AUDIO_DEVICE_POLL_MS: u64 = 1_000;
+
+/// Treat a mic or speaker stream as dead after this long without a callback.
+/// ↑ tolerates slow devices (Bluetooth takes a moment to start).
+/// ↓ recovers sooner from a disconnect. risks reopening a healthy stream.
+pub const AUDIO_STALL_MS: u64 = 3_000;
+
+/// Shortest hold that gets a spoken reply when no words were heard. A quicker
+/// tap is an accident or the user silencing Peeky.
+/// ↑ fewer replies to stray taps. more short presses end in silence.
+/// ↓ explains shorter presses. risks talking back to a tap.
+pub const NO_SPEECH_MIN_HOLD_MS: u64 = 200;
+
 // ────── STT ──────
 
 /// After Deepgram sends a non-empty FINAL, wait this long for any
@@ -31,6 +48,12 @@ pub const STT_QUIESCENCE_MS: u64 = 150;
 /// ↑ only flushes on longer opening clauses (smoother prosody).
 /// ↓ catches shorter clauses like "Hi there," (faster first audio).
 pub const TTS_FIRST_FLUSH_MIN_CHARS: usize = 12;
+
+/// Longest wait for a spoken error to finish playing before the turn loop
+/// resumes. Only a stuck audio device reaches it.
+/// ↑ longer error lines play in full. a stuck device blocks the loop longer.
+/// ↓ recovers sooner from a stuck device. risks cutting the line off.
+pub const ERROR_SPEECH_DRAIN_MS: u64 = 10_000;
 
 // ────── routelet classifier ──────
 
@@ -85,6 +108,40 @@ pub const AGENT_KEEP_RECENT_SCREENSHOTS: usize = 3;
 ///   before speech starts.
 /// ↓ snappier turns. multi-tool requests get narrated, not finished.
 pub const INTEGRATION_MAX_TOOL_CALLS: usize = 3;
+
+// ────── Drawing on the screen ──────
+
+/// Output token cap for one drawing. A mark is roughly 50 to 150 tokens.
+/// ↑ room for detailed pictures. a rambling reply takes longer to finish.
+/// ↓ cheaper. pictures can lose their last marks.
+pub const DRAW_MAX_TOKENS: u32 = 4000;
+
+/// Pencil speed, in logical pixels per second.
+/// ↑ drawings finish sooner. harder to follow the pencil.
+/// ↓ more deliberate. simple marks feel slow.
+pub const INK_SPEED: f64 = 1000.0;
+
+/// Longest the pencil may take for everything waiting to be drawn. Big
+/// drawings speed up to fit.
+/// ↑ big drawings stay watchable. the user waits longer for them.
+/// ↓ big drawings appear almost at once.
+pub const INK_MAX_DRAW_SECS: f64 = 5.0;
+
+/// How long the cursor rests at the end of a stroke before going back to the
+/// mouse. Also bridges the gap while the next mark is still streaming.
+/// ↑ no flying off between marks. slower to follow the mouse again.
+/// ↓ returns sooner. may bounce between marks.
+pub const INK_PEN_REST_MS: u64 = 1200;
+
+/// How long a finished drawing stays before it fades.
+/// ↑ more time to talk about it. clutters the screen until cleared by voice.
+/// ↓ cleans up sooner. may vanish while still needed.
+pub const INK_HOLD_MS: u64 = 30_000;
+
+/// Fade-out time.
+/// ↑ gentler exit. repaints the drawing's area for longer.
+/// ↓ snappier. can look like a glitch.
+pub const INK_FADE_MS: u64 = 1200;
 
 // ────── Working context (Tier 0) ──────
 

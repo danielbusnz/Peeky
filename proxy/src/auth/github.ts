@@ -63,6 +63,22 @@ export async function handleGithubStart(request: Request, env: Env): Promise<Res
 
 /** GET /auth/github/callback?code=&state= -> exchange, upsert, park JWT. */
 export async function handleGithubCallback(request: Request, env: Env): Promise<Response> {
+    try {
+        return await finishSignIn(request, env);
+    } catch (err) {
+        // A throw from here reaches the browser as Cloudflare's bare "Error
+        // 1101" page, which says nothing about sign-in. The cause (a missing
+        // migration or secret, most likely) goes to the log, not the page.
+        // 500 keeps the failure counted as an error in the Worker's metrics.
+        console.error("[auth] github callback failed:", err);
+        return closePage(
+            "Sign-in failed: something went wrong on Peeky's side. You can close this window and try again later.",
+            500,
+        );
+    }
+}
+
+async function finishSignIn(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const code = url.searchParams.get("code") ?? "";
     const state = url.searchParams.get("state") ?? "";
@@ -245,11 +261,11 @@ async function upsertUser(
 }
 
 /** A tiny HTML page shown in the browser tab after the redirect dance. */
-function closePage(message: string): Response {
+function closePage(message: string, status = 200): Response {
     return new Response(
         `<!doctype html><html><head><meta charset="utf-8"><title>Peeky</title>
 <style>body{background:#1a1a1a;color:#eee;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0}p{font-size:1.1rem}</style>
 </head><body><p>${message}</p></body></html>`,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        { status, headers: { "content-type": "text/html; charset=utf-8" } },
     );
 }

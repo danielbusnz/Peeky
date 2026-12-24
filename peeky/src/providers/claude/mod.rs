@@ -5,12 +5,14 @@
 mod agent_loop;
 mod chat;
 mod classifier;
+mod draw;
 mod find_action;
 mod history;
 mod integration;
 mod memory;
 mod parsing;
 mod prompt;
+mod tool_stream;
 mod working_context;
 
 // Re-exports for the peeky binary's use. Examples that pull in providers/
@@ -58,6 +60,9 @@ pub enum Action {
     LaunchApp { app: String },
     /// `switch_to_window` custom tool. Target is a window class or title.
     SwitchToWindow { target: String },
+    /// One mark drawn on the overlay by the drawing path. Purely visual, no
+    /// input is injected.
+    Draw(crate::ink::Mark),
     /// An integration tool call (Spotify, etc.) we don't have a dedicated
     /// variant for. Dispatched at runtime via the integrations registry;
     /// the name + raw JSON payload are pulled from the outer SSE event, not

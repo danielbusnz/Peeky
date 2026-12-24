@@ -20,7 +20,6 @@
 use super::parsing::parse_tool_call;
 use super::{Action, Claude};
 use crate::screenshot::pick_declared_resolution;
-use futures_util::StreamExt;
 
 impl Claude {
     /// Pick and fire the cursor action(s) for a visual query.
@@ -83,130 +82,33 @@ impl Claude {
             }]
         });
 
-        let t_send = std::time::Instant::now();
-        let response = self
-            .apply_auth(self.http.post(&self.endpoint))
-            .header("anthropic-version", "2023-06-01")
-            .header("anthropic-beta", "computer-use-2025-01-24")
-            .header("content-type", "application/json")
-            .json(&body)
-            .send()
-            .await?;
-        eprintln!(
-            "[find_action] upload + response headers → {:?}",
-            t_send.elapsed()
-        );
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body_text = response.text().await.unwrap_or_default();
-            crate::upgrade::on_proxy_error(status.as_u16(), &body_text);
-            return Err(format!("find_action API error {}: {}", status, body_text).into());
-        }
-
-        // Stream parse: dispatch every tool_use Claude emits, in order. A
-        // typing request is a click-then-type pair, so we fire each action as
-        // its block closes rather than keeping only the first.
-        let mut stream = response.bytes_stream();
-        let mut buffer = String::new();
-        let mut current_tool_name: Option<String> = None;
-        let mut tool_json_buffer = String::new();
         let mut emitted: Vec<Action> = Vec::new();
-        let mut first_byte_logged = false;
-        let t_stream_start = std::time::Instant::now();
-
-        while let Some(chunk) = stream.next().await {
-            if !first_byte_logged {
+        self.stream_tool_calls("find_action", &body, |name, input| {
+            if let Some(action) = parse_tool_call(
+                name,
+                input,
+                declared_w,
+                declared_h,
+                window_x,
+                window_y,
+                window_width,
+                window_height,
+            ) {
+                on_action(action.clone());
+                emitted.push(action);
+            } else if name == "computer" && input["action"].as_str() == Some("screenshot") {
                 eprintln!(
-                    "[find_action] first SSE byte → {:?}",
-                    t_stream_start.elapsed()
+                    "[find_action] ERROR: Claude called screenshot action (FORBIDDEN). \
+                    User asked: {prompt:?}. Claude should have used mouse_move or left_click instead."
                 );
-                first_byte_logged = true;
+            } else {
+                eprintln!(
+                    "[find_action] unknown/invalid tool '{name}' input={input}. User asked: {prompt:?}"
+                );
             }
-            let chunk = chunk?;
-            let s = std::str::from_utf8(&chunk)?;
-            buffer.push_str(s);
-
-            while let Some(idx) = buffer.find("\n\n") {
-                let frame: String = buffer.drain(..idx + 2).collect();
-                for line in frame.lines() {
-                    let Some(data) = line.strip_prefix("data: ") else {
-                        continue;
-                    };
-                    let Ok(event) = serde_json::from_str::<serde_json::Value>(data) else {
-                        continue;
-                    };
-                    match event["type"].as_str() {
-                        Some("content_block_start") => {
-                            if event["content_block"]["type"].as_str() == Some("tool_use") {
-                                current_tool_name =
-                                    event["content_block"]["name"].as_str().map(str::to_string);
-                                tool_json_buffer.clear();
-                            } else {
-                                current_tool_name = None;
-                            }
-                        }
-                        Some("content_block_delta") => {
-                            if event["delta"]["type"].as_str() == Some("input_json_delta")
-                                && let Some(j) = event["delta"]["partial_json"].as_str()
-                            {
-                                tool_json_buffer.push_str(j);
-                            }
-                        }
-                        Some("content_block_stop") => {
-                            if let Some(name) = current_tool_name.take() {
-                                let input_json = if tool_json_buffer.is_empty() {
-                                    "{}".to_string()
-                                } else {
-                                    tool_json_buffer.clone()
-                                };
-                                if let Ok(input) =
-                                    serde_json::from_str::<serde_json::Value>(&input_json)
-                                {
-                                    if let Some(action) = parse_tool_call(
-                                        &name,
-                                        &input,
-                                        declared_w,
-                                        declared_h,
-                                        window_x,
-                                        window_y,
-                                        window_width,
-                                        window_height,
-                                    ) {
-                                        on_action(action.clone());
-                                        emitted.push(action);
-                                    } else {
-                                        // Log why the action failed
-                                        if name == "computer"
-                                            && input["action"].as_str() == Some("screenshot")
-                                        {
-                                            eprintln!(
-                                                "[find_action] ERROR: Claude called screenshot action (FORBIDDEN). \
-                                                User asked: {:?}. Claude should have used mouse_move or left_click instead.",
-                                                prompt
-                                            );
-                                        } else {
-                                            eprintln!(
-                                                "[find_action] unknown/invalid tool '{}' input={}. User asked: {:?}",
-                                                name, input_json, prompt
-                                            );
-                                        }
-                                    }
-                                }
-                                tool_json_buffer.clear();
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        eprintln!(
-            "[find_action] stream complete → {:?}, emitted={:?}",
-            t_stream_start.elapsed(),
-            emitted
-        );
+        })
+        .await?;
+        eprintln!("[find_action] emitted={emitted:?}");
         Ok(emitted)
     }
 }

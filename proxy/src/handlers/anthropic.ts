@@ -4,6 +4,7 @@ import {
     EST_OUTPUT_TOKENS_PER_TURN,
 } from "../constants";
 import { cors, jsonResponse, passthroughHeaders, requireDeviceId } from "../http";
+import { extraCharge, watchUsage } from "../model_cost";
 import { resolveTier } from "../tiers";
 import type { Env } from "../types";
 import {
@@ -18,7 +19,8 @@ import {
 /**
  * Full HTTP proxy for Anthropic's Messages API. Checks the device's daily token
  * budget, then streams the request body up and the SSE response back through
- * untouched. Charges a flat per-turn token estimate, recorded off the hot path.
+ * untouched. Charges a flat per-turn token estimate, plus the difference when a
+ * pricier model used more, all recorded off the hot path.
  */
 export async function handleAnthropic(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const deviceId = requireDeviceId(request);
@@ -44,12 +46,11 @@ export async function handleAnthropic(request: Request, env: Env, ctx: Execution
     // Charge a flat per-turn estimate off the hot path. The write runs after we
     // return below, via ctx.waitUntil, so it never blocks time-to-first-token.
     // Charged on attempt, not on success.
-    ctx.waitUntil(
-        recordUsage(env.USAGE_KV, key, {
-            input_tokens: EST_INPUT_TOKENS_PER_TURN,
-            output_tokens: EST_OUTPUT_TOKENS_PER_TURN,
-        }),
-    );
+    const charged = recordUsage(env.USAGE_KV, key, {
+        input_tokens: EST_INPUT_TOKENS_PER_TURN,
+        output_tokens: EST_OUTPUT_TOKENS_PER_TURN,
+    });
+    ctx.waitUntil(charged);
 
     const upstreamHeaders: Record<string, string> = {
         "x-api-key": env.ANTHROPIC_API_KEY,
@@ -71,8 +72,19 @@ export async function handleAnthropic(request: Request, env: Env, ctx: Execution
         duplex: "half",
     } as RequestInit & { duplex: "half" });
 
+    const body =
+        upstream.body &&
+        watchUsage(upstream.body, (usage) => {
+            const extra = extraCharge(usage);
+            if (!extra) return;
+            // Both writes read, add and put the same entry, so take turns.
+            ctx.waitUntil(
+                charged.catch(() => {}).then(() => recordUsage(env.USAGE_KV, key, extra)),
+            );
+        });
+
     return cors(
-        new Response(upstream.body, {
+        new Response(body, {
             status: upstream.ok ? 200 : upstream.status,
             headers: passthroughHeaders(upstream.headers),
         }),

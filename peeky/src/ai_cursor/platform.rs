@@ -4,7 +4,7 @@
 //! delegating to macos.rs on macOS and providing defaults elsewhere.
 
 use std::sync::Arc;
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowAttributes};
 
 #[cfg(not(target_os = "macos"))]
@@ -12,6 +12,25 @@ use winit::window::Fullscreen;
 
 #[cfg(target_os = "macos")]
 use super::macos;
+
+/// Create the event loop.
+/// On macOS: runs as an accessory app, because macOS never shows a regular
+/// app's windows over another app's fullscreen Space, whatever their level or
+/// collection behavior. The bundle's LSUIElement says the same, but winit
+/// overrides it to regular when the binary runs unbundled. Not activating at
+/// launch keeps a fullscreen app in front.
+/// On other platforms: winit's defaults.
+pub fn event_loop() -> EventLoop<()> {
+    let mut builder = EventLoop::builder();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .with_activate_ignoring_other_apps(false);
+    }
+    builder.build().expect("EventLoop build failed")
+}
 
 /// Apply platform-specific window attributes.
 /// On macOS: returns attrs as-is (fullscreen kills transparency).

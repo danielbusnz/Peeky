@@ -58,6 +58,17 @@ pub fn point_at(x: i32, y: i32) {
     }
 }
 
+/// Not supported on this overlay yet; see `CAN_DRAW`.
+pub fn draw(_mark: crate::ink::Mark) {}
+
+/// Not supported on this overlay yet; see `CAN_DRAW`.
+pub fn clear_drawing() {}
+
+/// Not supported on this overlay yet; see `CAN_DRAW`.
+pub fn drawing_visible() -> bool {
+    false
+}
+
 /// Initialize and run the cursor overlay. Blocks the calling thread for
 /// the rest of the process (GTK's main loop). `(x, y)` is the initial
 /// sprite position in absolute screen pixels.
