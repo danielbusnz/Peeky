@@ -21,19 +21,31 @@ use std::time::Duration;
 /// Mirrors `trial_exhausted` in proxy/src/usage.ts.
 const TRIAL_EXHAUSTED_MARKER: &str = "trial_exhausted";
 
+/// Error codes for a spent daily budget on the tiers that have no sign-in
+/// prompt. Mirrors `exhaustionBody` in proxy/src/usage.ts.
+const OTHER_EXHAUSTED_MARKERS: [&str; 2] = ["account_exhausted", "code_exhausted"];
+
 /// Spoken once when the wall is first hit. Kept neutral about window vs browser
 /// since either may front the sign-in depending on what's installed.
 const UPGRADE_LINE: &str =
     "That's your free turns for today. I've opened sign-in, just sign in to keep going.";
 
+/// Spoken on every other out-of-budget turn: repeats after the prompt above, and
+/// tiers that never get the prompt.
+const EXHAUSTED_LINE: &str = "That's your limit for today. It resets at midnight UTC.";
+
 /// True once the prompt has fired this process, so repeated exhausted turns
-/// stay quiet and don't reopen the browser.
+/// don't reopen the browser.
 static PROMPTED: AtomicBool = AtomicBool::new(false);
 
 /// Set when [`on_proxy_error`] fires and cleared by [`take_announcement`]. Lets
 /// the deep call site hand the spoken line back to the orchestrator, which owns
 /// TTS, without threading a channel through every provider.
 static ANNOUNCEMENT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the most recent provider error was a spent budget. Read by
+/// [`take_exhausted_line`] so a failed turn can say why it failed.
+static LAST_ERROR_EXHAUSTED: AtomicBool = AtomicBool::new(false);
 
 fn proxy_base() -> String {
     std::env::var("PEEKY_PROXY_BASE")
@@ -42,11 +54,14 @@ fn proxy_base() -> String {
 
 /// Inspect a proxy response that already failed its status check. If it's the
 /// trial-exhausted 429, fire the sign-in flow once: open the browser and arm
-/// the spoken line. Safe to call from any provider error branch; it's a no-op
-/// for every other error and after the first fire. Must run inside the tokio
-/// runtime (it spawns the OAuth poll task).
+/// the spoken line. Safe to call from any provider error branch; for every other
+/// error, and after the first fire, it only records whether the budget was the
+/// cause. Must run inside the tokio runtime (it spawns the OAuth poll task).
 pub fn on_proxy_error(status: u16, body: &str) {
-    if status != 429 || !body.contains(TRIAL_EXHAUSTED_MARKER) {
+    let trial = status == 429 && body.contains(TRIAL_EXHAUSTED_MARKER);
+    let other = status == 429 && OTHER_EXHAUSTED_MARKERS.iter().any(|m| body.contains(m));
+    LAST_ERROR_EXHAUSTED.store(trial || other, Ordering::SeqCst);
+    if !trial {
         return;
     }
     // swap returns the prior value: only the first caller proceeds.
@@ -133,6 +148,13 @@ pub fn take_announcement() -> Option<&'static str> {
     }
 }
 
+/// The line for a turn that failed because the daily budget is spent, or `None`
+/// if it failed for another reason. Prefers the pending upgrade line.
+pub fn take_exhausted_line() -> Option<&'static str> {
+    let exhausted = LAST_ERROR_EXHAUSTED.swap(false, Ordering::SeqCst);
+    take_announcement().or(exhausted.then_some(EXHAUSTED_LINE))
+}
+
 /// Open the browser to the proxy's GitHub OAuth start, then poll the session
 /// endpoint until the proxy parks our JWT (same dance as the console). On
 /// success, write the token to the file the agent reads, so the next turn is
@@ -179,4 +201,38 @@ async fn run_oauth_flow() {
         return;
     }
     eprintln!("[upgrade] sign-in timed out");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One test because the state is process-wide statics. PROMPTED is set first
+    // so no case can reach launch_signin and open a real window.
+    #[test]
+    fn exhausted_line_follows_the_last_error() {
+        PROMPTED.store(true, Ordering::SeqCst);
+
+        on_proxy_error(401, r#"{"error":{"type":"authentication_error"}}"#);
+        assert_eq!(take_exhausted_line(), None);
+
+        for code in ["trial_exhausted", "account_exhausted", "code_exhausted"] {
+            on_proxy_error(429, &format!(r#"{{"error":"{code}"}}"#));
+            assert_eq!(take_exhausted_line(), Some(EXHAUSTED_LINE), "{code}");
+            assert_eq!(take_exhausted_line(), None, "{code} is reported once");
+        }
+
+        // An upstream rate limit is not a spent budget.
+        on_proxy_error(429, r#"{"error":{"type":"rate_limit_error"}}"#);
+        assert_eq!(take_exhausted_line(), None);
+
+        // A later unrelated error clears an unread exhausted flag.
+        on_proxy_error(429, r#"{"error":"trial_exhausted"}"#);
+        on_proxy_error(500, "upstream down");
+        assert_eq!(take_exhausted_line(), None);
+
+        // The sign-in line wins when it is pending.
+        ANNOUNCEMENT_PENDING.store(true, Ordering::SeqCst);
+        assert_eq!(take_exhausted_line(), Some(UPGRADE_LINE));
+    }
 }

@@ -25,6 +25,17 @@ use tokio_util::sync::CancellationToken;
 /// Named so the JoinHandle signature stops tripping clippy::type_complexity.
 type ScreenshotResult = Result<(i32, i32, u32, u32, String), String>;
 
+/// Spoken when a turn fails for any reason other than a spent budget.
+const FAILURE_LINE: &str = "Something went wrong. Please try again.";
+
+/// Spoken when the user held the key but no words came through.
+const NOT_HEARD_LINE: &str = "I didn't catch that. Hold the keys while you talk.";
+
+/// What to tell the user about a turn that just failed.
+fn failure_line() -> &'static str {
+    crate::upgrade::take_exhausted_line().unwrap_or(FAILURE_LINE)
+}
+
 fn set_cursor_idle() {
     crate::ai_cursor::set_state(crate::ai_cursor::CursorState::Idle);
 }
@@ -60,6 +71,12 @@ pub fn run_loop(
 
         if let Err(e) = run_one_turn(&mut session, press_t, screenshot_task) {
             eprintln!("voice turn failed: {}", e);
+            speak_error(
+                &session.rt,
+                &session.cartesia,
+                &session.audio_out,
+                failure_line(),
+            );
         }
     }
 }
@@ -81,7 +98,7 @@ fn run_one_turn(
     };
     // Hidden behind the user talking, so the reply never waits on it.
     session.audio_out.follow_default();
-    session.mic.finish_capture();
+    let held = session.mic.finish_capture().duration_since(press_t);
 
     let rt = &session.rt;
     let audio_out = &session.audio_out;
@@ -107,7 +124,11 @@ fn run_one_turn(
 
     if transcript.trim().is_empty() {
         eprintln!("[voice] empty transcript, skipping turn");
-        set_cursor_idle();
+        if held >= Duration::from_millis(crate::tuning::NO_SPEECH_MIN_HOLD_MS) {
+            speak_error(rt, cartesia, audio_out, NOT_HEARD_LINE);
+        } else {
+            set_cursor_idle();
+        }
         let _ = rt.block_on(screenshot_task);
         return Ok(());
     }
@@ -167,6 +188,7 @@ fn run_one_turn(
         ),
     }
 
+    let mut classifier_failed = false;
     let intent_result = if agent_task.is_some() {
         eprintln!(
             "[classifier] agent cue match at {:?} (overrides classifiers)",
@@ -242,6 +264,7 @@ fn run_one_turn(
                         low_confidence_result.map(|(i, _)| i)
                     }
                     Err(e) => {
+                        classifier_failed = true;
                         eprintln!(
                             "[classifier] claude fallback error at {:?}: {e}; \
                              keeping routelet result ({:?})",
@@ -269,11 +292,15 @@ fn run_one_turn(
     // error. This also guarantees the dispatch below only sees real intents.
     let intent = match intent_result {
         Some(Intent::None) | None => {
-            // If the classifier call hit the trial wall, say so (and let the
-            // sign-in flow it kicked off run) instead of the generic miss.
-            let line = crate::upgrade::take_announcement()
-                .unwrap_or("I'm not sure how to handle that. Try rephrasing.");
-            return speak_error(rt, cartesia, audio_out, line);
+            // Rephrasing can't fix a failed classifier call, so say it failed
+            // (or that the budget is spent) instead of the generic miss.
+            let line = if classifier_failed {
+                failure_line()
+            } else {
+                "I'm not sure how to handle that. Try rephrasing."
+            };
+            speak_error(rt, cartesia, audio_out, line);
+            return Ok(());
         }
         Some(i) => i,
     };
@@ -354,7 +381,7 @@ fn run_one_turn(
     // ────── phase 4: branch on intent ──────
     let cancel_claude = barge_in.token();
     print!("claude: ");
-    rt.block_on(async {
+    let failed = rt.block_on(async {
         let reply = match intent {
             Intent::FindAction => {
                 eprintln!("[intent] → FindAction for: {:?}", transcript);
@@ -461,11 +488,19 @@ fn run_one_turn(
             working.record(&transcript, reply);
             spawn_compaction(working, claude);
         }
+        reply.is_none() && !cancel_claude.is_cancelled()
     });
-    // A turn that hit the trial wall during dispatch swallows its own Claude
-    // error, so speak the upgrade line through the live TTS pipeline before we
-    // close it. The browser sign-in was already kicked off at the call site.
-    if let Some(line) = crate::upgrade::take_announcement() {
+    // The dispatchers log and swallow their own Claude errors, so a failed turn
+    // speaks its line through the live TTS pipeline before we close it. A turn
+    // that worked can still owe the upgrade line, if background compaction hit
+    // the trial wall.
+    let line = if failed {
+        Some(failure_line())
+    } else {
+        crate::upgrade::take_announcement()
+    };
+    if let Some(line) = line {
+        println!("{line}");
         let _ = sentence_tx.send(line.to_string());
     }
     println!();
@@ -927,15 +962,16 @@ impl StreamHelper {
     }
 }
 
-/// Speak a short error message and return cleanly. Used when the
-/// classifier can't pick an intent, so the user hears something instead
-/// of silence.
+/// Speak a short error message, so a turn that can't reach the normal TTS
+/// pipeline still ends in something the user hears. Falls back to the system
+/// voice when Cartesia itself is what's failing. A new press cuts it short, so
+/// it never talks over a retry.
 fn speak_error(
     rt: &tokio::runtime::Runtime,
     cartesia: &TtsCartesia,
     audio_out: &audio::AudioOutput,
     message: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) {
     eprintln!("[orchestrator] speaking error: {message}");
     println!("peeky: {message}");
     let player = audio_out.new_player();
@@ -943,26 +979,57 @@ fn speak_error(
     let sr_nz = audio_out.sample_rate;
     let cartesia = cartesia.clone();
     let msg = message.to_string();
-    rt.block_on(async move {
-        let _ = cartesia
-            .synthesize_stream(&msg, |pcm_bytes| {
-                let samples: Vec<f32> = pcm_bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|&c| i16::from_le_bytes(c) as f32 / i16::MAX as f32)
-                    .collect();
-                player.append(rodio::buffer::SamplesBuffer::new(chan_nz, sr_nz, samples));
-            })
-            .await;
-        // Brief drain so the speaker actually plays the message before we
-        // return to the loop and the player gets dropped.
-        let drain_start = std::time::Instant::now();
-        while !player.empty() && drain_start.elapsed() < Duration::from_secs(3) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    let barge_in = BargeIn::start();
+    let cancel = barge_in.token();
+    let spoken = rt.block_on(async move {
+        let speak = async {
+            let result = cartesia
+                .synthesize_stream(&msg, |pcm_bytes| {
+                    let samples: Vec<f32> = pcm_bytes
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&c| i16::from_le_bytes(c) as f32 / i16::MAX as f32)
+                        .collect();
+                    player.append(rodio::buffer::SamplesBuffer::new(chan_nz, sr_nz, samples));
+                })
+                .await;
+            // Brief drain so the speaker actually plays the message before we
+            // return to the loop and the player gets dropped.
+            let drain_start = std::time::Instant::now();
+            let drain_cap = Duration::from_millis(crate::tuning::ERROR_SPEECH_DRAIN_MS);
+            while !player.empty() && drain_start.elapsed() < drain_cap {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            result
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                eprintln!("[barge-in] spoken error cut short");
+                Ok(())
+            }
+            result = speak => result,
         }
     });
-    Ok(())
+    if let Err(e) = spoken {
+        eprintln!("[orchestrator] couldn't speak error through Cartesia: {e}");
+        speak_with_system_voice(message);
+    }
+    if !hotkey::is_recording() {
+        set_cursor_idle();
+    }
+}
+
+/// Last-resort speech that needs no network. macOS ships `say`; other platforms
+/// have no voice we can count on, so there the error stays in the log.
+fn speak_with_system_voice(message: &str) {
+    #[cfg(target_os = "macos")]
+    if let Err(e) = std::process::Command::new("say").arg(message).status() {
+        eprintln!("[orchestrator] system voice failed: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = message;
 }
 
 /// Find the byte index of the first sentence-ending punctuation followed by

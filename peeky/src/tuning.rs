@@ -27,6 +27,12 @@ pub const AUDIO_DEVICE_POLL_MS: u64 = 1_000;
 /// ↓ recovers sooner from a disconnect. risks reopening a healthy stream.
 pub const AUDIO_STALL_MS: u64 = 3_000;
 
+/// Shortest hold that gets a spoken reply when no words were heard. A quicker
+/// tap is an accident or the user silencing Peeky.
+/// ↑ fewer replies to stray taps. more short presses end in silence.
+/// ↓ explains shorter presses. risks talking back to a tap.
+pub const NO_SPEECH_MIN_HOLD_MS: u64 = 200;
+
 // ────── STT ──────
 
 /// After Deepgram sends a non-empty FINAL, wait this long for any
@@ -42,6 +48,12 @@ pub const STT_QUIESCENCE_MS: u64 = 150;
 /// ↑ only flushes on longer opening clauses (smoother prosody).
 /// ↓ catches shorter clauses like "Hi there," (faster first audio).
 pub const TTS_FIRST_FLUSH_MIN_CHARS: usize = 12;
+
+/// Longest wait for a spoken error to finish playing before the turn loop
+/// resumes. Only a stuck audio device reaches it.
+/// ↑ longer error lines play in full. a stuck device blocks the loop longer.
+/// ↓ recovers sooner from a stuck device. risks cutting the line off.
+pub const ERROR_SPEECH_DRAIN_MS: u64 = 10_000;
 
 // ────── routelet classifier ──────
 
