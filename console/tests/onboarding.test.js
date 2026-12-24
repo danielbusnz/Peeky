@@ -767,6 +767,122 @@ describe("#howto-done: finalize onboarding", () => {
 });
 
 // ============================================================
+// macOS permission prompts
+// ============================================================
+
+describe("macOS permissions", () => {
+  const CHECK_MIC = "plugin:macos-permissions|check_microphone_permission";
+  const REQUEST_MIC = "plugin:macos-permissions|request_microphone_permission";
+  const CHECK_AX = "plugin:macos-permissions|check_accessibility_permission";
+  const REQUEST_AX = "plugin:macos-permissions|request_accessibility_permission";
+
+  function setPlatform(value) {
+    Object.defineProperty(navigator, "platform", { value, configurable: true });
+  }
+
+  beforeEach(() => {
+    setPlatform("MacIntel");
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setPlatform("Linux x86_64");
+  });
+
+  test("agent spawns only after the mic prompt is answered", async () => {
+    let granted = false;
+    const { invokeFn, tauri, howtoDone } = await setup({
+      [CHECK_MIC]: () => granted,
+      [REQUEST_MIC]: null,
+      [CHECK_AX]: false,
+      [REQUEST_AX]: null,
+      mark_onboarded: null,
+      spawn_peeky: null,
+    });
+    const calls = () => invokeFn.mock.calls.map(([cmd]) => cmd);
+
+    click(howtoDone());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls()).toContain(REQUEST_MIC);
+    expect(calls()).not.toContain("mark_onboarded");
+    expect(calls()).not.toContain("spawn_peeky");
+    expect(howtoDone().textContent).toBe("Skip");
+
+    granted = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls()).toContain(REQUEST_AX);
+    expect(calls().filter((c) => c === "spawn_peeky")).toHaveLength(1);
+    expect(tauri._closeMock).toHaveBeenCalledOnce();
+  });
+
+  test("Skip continues without the mic", async () => {
+    const { invokeFn, howtoDone } = await setup({
+      [CHECK_MIC]: false,
+      [REQUEST_MIC]: null,
+      [CHECK_AX]: true,
+      mark_onboarded: null,
+      spawn_peeky: null,
+    });
+
+    click(howtoDone());
+    await vi.advanceTimersByTimeAsync(1000);
+    click(howtoDone());
+    await vi.advanceTimersByTimeAsync(1000);
+
+    const spawns = invokeFn.mock.calls.filter(([cmd]) => cmd === "spawn_peeky");
+    expect(spawns).toHaveLength(1);
+  });
+
+  test("a denied mic times out instead of hanging setup", async () => {
+    const { tauri, howtoDone } = await setup({
+      [CHECK_MIC]: false,
+      [REQUEST_MIC]: null,
+      [CHECK_AX]: true,
+      mark_onboarded: null,
+      spawn_peeky: null,
+    });
+
+    click(howtoDone());
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(tauri._closeMock).toHaveBeenCalledOnce();
+  });
+
+  test("already granted: no prompts, no waiting", async () => {
+    const { invokeFn, tauri, howtoDone } = await setup({
+      [CHECK_MIC]: true,
+      [CHECK_AX]: true,
+      mark_onboarded: null,
+      spawn_peeky: null,
+    });
+
+    click(howtoDone());
+    await vi.advanceTimersByTimeAsync(0);
+
+    const calls = invokeFn.mock.calls.map(([cmd]) => cmd);
+    expect(calls).not.toContain(REQUEST_MIC);
+    expect(calls).not.toContain(REQUEST_AX);
+    expect(tauri._closeMock).toHaveBeenCalledOnce();
+  });
+
+  // Tauri rejects a command whose capability doesn't cover the calling window,
+  // and onboarding logs and carries on, so a mismatch here ships silently.
+  test("the capability covers the onboarding window and every command it calls", () => {
+    const read = (p) => JSON.parse(readFileSync(resolve(__dirname, "../src-tauri", p), "utf8"));
+    const capability = read("capabilities/macos-permissions.json");
+    const onboarding = read("tauri.conf.json").app.windows.find((w) =>
+      w.url.startsWith("onboarding/")
+    );
+    expect(capability.windows).toContain(onboarding.label);
+
+    const used = [...WELCOME_JS.matchAll(/plugin:macos-permissions\|(\w+)/g)].map(
+      ([, cmd]) => `macos-permissions:allow-${cmd.replaceAll("_", "-")}`
+    );
+    expect(used.length).toBeGreaterThan(0);
+    for (const permission of used) expect(capability.permissions).toContain(permission);
+  });
+});
+
+// ============================================================
 // showHowTo: hotkey combo text
 // ============================================================
 

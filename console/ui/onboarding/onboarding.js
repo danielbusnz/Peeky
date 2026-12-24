@@ -148,39 +148,45 @@ function showHowTo() {
 // continue (the hotkey starts working once the user toggles it). Commands come
 // from tauri-plugin-macos-permissions.
 //
-// Returns true if a relaunch is needed (mic was just granted and requires an
-// app restart to take effect).
+// Resolves once the mic prompt is answered, skipped, or timed out. The agent
+// opens its mic stream at startup and a stream opened before the grant stays
+// silent, so it must not spawn while the prompt is still up.
+const MIC_POLL_MS = 500;
+const MIC_WAIT_MS = 30000;
+let waitingForMic = false;
+let skipMicWait = false;
+
 async function requestMacPermissions(invoke) {
-    let needsRelaunch = false;
-
-    // Check current state before requesting
-    let hadMic = false;
     try {
-        hadMic = await invoke("plugin:macos-permissions|check_microphone_permission");
-    } catch (_) { }
-
-    // Request permissions
+        if (!(await invoke("plugin:macos-permissions|check_microphone_permission"))) {
+            await invoke("plugin:macos-permissions|request_microphone_permission");
+            await waitForMic(invoke);
+        }
+    } catch (err) {
+        console.error("[welcome] microphone permission request failed:", err);
+    }
     try {
-        await invoke("plugin:macos-permissions|request_microphone_permission");
-    } catch (_) { }
-    try {
-        const granted = await invoke("plugin:macos-permissions|check_accessibility_permission");
-        if (!granted) {
+        if (!(await invoke("plugin:macos-permissions|check_accessibility_permission"))) {
             await invoke("plugin:macos-permissions|request_accessibility_permission");
         }
-    } catch (_) { }
-
-    // Check if mic was just granted (needs a relaunch to take effect)
-    let hasMic = false;
-    try {
-        hasMic = await invoke("plugin:macos-permissions|check_microphone_permission");
-    } catch (_) { }
-
-    if (!hadMic && hasMic) {
-        needsRelaunch = true;
+    } catch (err) {
+        console.error("[welcome] accessibility permission request failed:", err);
     }
+}
 
-    return needsRelaunch;
+// The plugin's request returns before the user answers and its check can't tell
+// "denied" from "not asked yet", so poll for the grant and offer a way out.
+async function waitForMic(invoke) {
+    document.querySelector(".howto-title").textContent = "Allow the microphone";
+    document.querySelector(".howto-sub").textContent = "Peeky can't hear you without it.";
+    document.getElementById("howto-done").textContent = "Skip";
+    waitingForMic = true;
+    const deadline = Date.now() + MIC_WAIT_MS;
+    while (!skipMicWait && Date.now() < deadline) {
+        if (await invoke("plugin:macos-permissions|check_microphone_permission")) break;
+        await new Promise((r) => setTimeout(r, MIC_POLL_MS));
+    }
+    waitingForMic = false;
 }
 
 // True when the key-entry panel is the active enrollment mode.
@@ -313,24 +319,22 @@ window.__peekyEscapeHandler = (e) => {
 };
 document.addEventListener("keydown", window.__peekyEscapeHandler);
 
+let finishing = false;
+
 document.getElementById("howto-done").addEventListener("click", async () => {
+    // While the mic prompt is up this button reads "Skip".
+    if (finishing) {
+        skipMicWait = waitingForMic;
+        return;
+    }
+    finishing = true;
     const { invoke } = window.__TAURI__.core;
 
-    // Mark onboarding complete so the next launch skips this screen.
-    await invoke("mark_onboarded").catch(() => { });
+    if (isMac()) await requestMacPermissions(invoke);
 
-    // Grant the agent's macOS permissions before it spawns (no-op elsewhere).
-    // If permissions were just granted, relaunch so they take effect.
-    if (isMac()) {
-        const needsRelaunch = await requestMacPermissions(invoke);
-        if (needsRelaunch) {
-            // Relaunch the app so permissions take effect. On relaunch,
-            // the onboarded file exists so the launcher skips the UI and
-            // spawns peeky directly with the new permissions.
-            window.__TAURI__.process.relaunch();
-            return;
-        }
-    }
+    // Mark onboarding complete so the next launch skips this screen. After the
+    // prompts, so closing the window mid-prompt brings setup back next time.
+    await invoke("mark_onboarded").catch(() => { });
 
     // Fire-and-forget: the agent runs as its own process, so don't block the
     // window close on it booting.
