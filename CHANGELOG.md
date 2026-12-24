@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 ### Fixed
 
 - macOS onboarding now shows the microphone and accessibility prompts. The capability named a window that doesn't exist, so every request was rejected. The agent starts once the microphone prompt is answered.
+- Peeky follows the system's default microphone and speakers while running, and recovers when a device disconnects. Connecting headphones used to need a restart.
 
 ## [0.1.21] - 2026-06-11
 

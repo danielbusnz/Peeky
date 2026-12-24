@@ -37,10 +37,6 @@ fn main() {
     println!("=================================");
     println!("STT pipeline test");
     println!("=================================");
-    println!(
-        "config: {}Hz, {}ch",
-        running_mic.sample_rate, running_mic.channels
-    );
     println!();
     println!("hold SUPER+space, talk, release. Ctrl+C to quit.");
     println!();
@@ -97,20 +93,20 @@ fn main() {
             })
         };
 
+        // Install our interceptor_tx as the cpal forwarding target.
+        let sample_rate = running_mic.start_capture(interceptor_tx);
+
         // Deepgram WebSocket task
         let stt_handle = {
             let stt = stt.clone();
-            let sample_rate = running_mic.sample_rate;
-            let channels = running_mic.channels;
             rt.spawn(async move {
-                stt.transcribe_stream(sample_rate, channels, deepgram_rx, None)
+                stt.transcribe_stream(sample_rate, audio::CAPTURE_CHANNELS, deepgram_rx, None)
                     .await
             })
         };
 
-        // Install our interceptor_tx as the cpal forwarding target.
-        // This blocks until the hotkey is released.
-        running_mic.capture_until_release(interceptor_tx);
+        // Blocks until the hotkey is released.
+        running_mic.finish_capture();
         let release_t = Instant::now();
         log_t(&press_t, "release detected");
 
@@ -128,9 +124,8 @@ fn main() {
         // Per-turn summary
         let chunks = chunk_count.load(Ordering::Relaxed);
         let samples = total_samples.load(Ordering::Relaxed);
-        let audio_ms = (samples as f64
-            / (running_mic.sample_rate as f64 * running_mic.channels as f64))
-            * 1000.0;
+        let audio_ms =
+            (samples as f64 / (sample_rate as f64 * audio::CAPTURE_CHANNELS as f64)) * 1000.0;
 
         eprintln!();
         eprintln!("─── summary ───");

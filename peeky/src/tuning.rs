@@ -16,6 +16,17 @@ pub const AUDIO_PREROLL_MS: u64 = 0;
 /// ↓ faster EOS to Deepgram. risks clipping the final word.
 pub const AUDIO_POST_RELEASE_GRACE_MS: u64 = 200;
 
+/// How often to check whether the system's default mic changed. A change is
+/// followed once two checks in a row agree on it.
+/// ↑ less background work (Linux spawns pactl each time). slower to follow.
+/// ↓ picks up new headphones sooner.
+pub const AUDIO_DEVICE_POLL_MS: u64 = 1_000;
+
+/// Treat a mic or speaker stream as dead after this long without a callback.
+/// ↑ tolerates slow devices (Bluetooth takes a moment to start).
+/// ↓ recovers sooner from a disconnect. risks reopening a healthy stream.
+pub const AUDIO_STALL_MS: u64 = 3_000;
+
 // ────── STT ──────
 
 /// After Deepgram sends a non-empty FINAL, wait this long for any

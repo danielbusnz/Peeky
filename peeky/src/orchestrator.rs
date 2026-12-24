@@ -36,7 +36,7 @@ pub fn run_loop(
     cartesia: TtsCartesia,
     routelet: Routelet,
 ) {
-    let session = VoiceSession::start(mic, stt, claude, cartesia, routelet);
+    let mut session = VoiceSession::start(mic, stt, claude, cartesia, routelet);
 
     println!("peeky ready. hold Ctrl+Space to talk");
     loop {
@@ -58,40 +58,38 @@ pub fn run_loop(
             Ok((x, y, w, h, resized_b64))
         });
 
-        if let Err(e) = run_one_turn(&session, press_t, screenshot_task) {
+        if let Err(e) = run_one_turn(&mut session, press_t, screenshot_task) {
             eprintln!("voice turn failed: {}", e);
         }
     }
 }
 
 fn run_one_turn(
-    session: &VoiceSession,
+    session: &mut VoiceSession,
     press_t: std::time::Instant,
     screenshot_task: tokio::task::JoinHandle<ScreenshotResult>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // ────── phase 1: record + transcribe ──────
+    let (audio_tx, audio_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+    let sample_rate = session.mic.start_capture(audio_tx);
+    let stt_handle = {
+        let stt = session.stt.clone();
+        session.rt.spawn(async move {
+            stt.transcribe_stream(sample_rate, audio::CAPTURE_CHANNELS, audio_rx, None)
+                .await
+        })
+    };
+    // Hidden behind the user talking, so the reply never waits on it.
+    session.audio_out.follow_default();
+    session.mic.finish_capture();
+
     let rt = &session.rt;
-    let mic = &session.mic;
     let audio_out = &session.audio_out;
-    let stt = &session.stt;
     let claude = &session.claude;
     let cartesia = &session.cartesia;
     let memory = &session.memory;
     let working = &session.working;
     let routelet = &session.routelet;
-
-    // ────── phase 1: record + transcribe ──────
-    let (audio_tx, audio_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
-    let sample_rate = mic.sample_rate;
-    let channels = mic.channels;
-
-    let stt_handle = {
-        let stt = stt.clone();
-        rt.spawn(async move {
-            stt.transcribe_stream(sample_rate, channels, audio_rx, None)
-                .await
-        })
-    };
-    mic.capture_until_release(audio_tx);
 
     // ────── phase 2: await transcript, fire classifier ──────
     let release_t = std::time::Instant::now();
