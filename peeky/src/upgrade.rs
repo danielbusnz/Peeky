@@ -120,11 +120,25 @@ fn console_candidates() -> Vec<PathBuf> {
         && let Some(dir) = exe.parent()
     {
         candidates.push(dir.join("console"));
-        candidates.push(dir.join("Peeky"));
+        // Match the listed name: on a case-insensitive disk (macOS, Windows)
+        // "Peeky" also opens the agent's own `peeky`, which would start a second
+        // agent instead of the console.
+        let listed = |name: &str| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| entry.file_name() == name)
+        };
+        if listed("Peeky") {
+            candidates.push(dir.join("Peeky"));
+        }
         #[cfg(windows)]
         {
             candidates.push(dir.join("console.exe"));
-            candidates.push(dir.join("Peeky.exe"));
+            if listed("Peeky.exe") {
+                candidates.push(dir.join("Peeky.exe"));
+            }
         }
     }
     for p in [

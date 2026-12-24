@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 - A failed turn now says so out loud instead of ending in silence. When Cartesia is what failed, macOS falls back to the system voice.
 - macOS onboarding now shows the microphone and accessibility prompts. The capability named a window that doesn't exist, so every request was rejected. The agent starts once the microphone prompt is answered.
 - Peeky follows the system's default microphone and speakers while running, and recovers when a device disconnects. Connecting headphones used to need a restart.
+- macOS: when the free trial runs out, a Peeky run outside its app bundle opens sign-in in the browser instead of starting a second copy of itself.
 - Holding the hotkey without any words being heard now gets a spoken reply instead of silence. Quick taps stay silent, and pressing again cuts any spoken error short.
 
 ## [0.1.21] - 2026-06-11
