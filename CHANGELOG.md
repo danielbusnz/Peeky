@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 
 ## [Unreleased]
 
+### Added
+
+- Drawing by voice: "circle the play button", "draw an arrow to settings", "draw a cat", "write hello on my screen". The cursor acts as the pencil. Drawings fade after 30 seconds, or right away with "clear the screen" or "erase that". Not on the Hyprland overlay yet.
+
 ### Fixed
 
 - A failed turn now says so out loud instead of ending in silence. When Cartesia is what failed, macOS falls back to the system voice.

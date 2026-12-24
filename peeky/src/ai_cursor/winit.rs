@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
@@ -21,10 +21,15 @@ use super::CursorState;
 use super::common::{
     self, CURSOR_PNG, CURSOR_SENDER, DirtyRect, STATE_SENDER, cursor_display_size, tick,
 };
+use super::ink_layer::InkLayer;
 use super::platform;
 use super::renderer::Renderer;
 use crate::painter::{DrawSkia, LoadingSpinner, Soundwave, SpriteSkia};
 use crate::tray;
+use crate::tuning::INK_PEN_REST_MS;
+
+/// From the sprite's pointed tip to its center, as a fraction of its size.
+const CURSOR_TIP_TO_CENTER: (f64, f64) = (0.12, 0.29);
 
 struct CursorApp {
     attrs: WindowAttributes,
@@ -44,6 +49,8 @@ struct CursorApp {
     /// so we know which pixels to clear before drawing the new one. `None`
     /// means nothing was drawn last frame (or the canvas was just allocated).
     last_sprite_rect: Option<DirtyRect>,
+    /// What Peeky has drawn, under the cursor.
+    ink: InkLayer,
     /// Tracks the previous hotkey state so we can detect press/release edges
     /// and send the matching CursorState transitions.
     was_recording: bool,
@@ -175,6 +182,28 @@ impl CursorApp {
         // Platform-specific coordinate scaling (macOS: logical to physical for Retina)
         let next = next.map(|pos| platform::scale_cursor_position(window, pos));
 
+        let (scale, _) = platform::scale_cursor_position(window, (1.0, 1.0));
+        let ink_rect = self.ink.advance((canvas_w, canvas_h), scale, next);
+        // While drawing, the cursor is the pencil: its tip rides the stroke.
+        // It then rests there briefly before going back to the mouse.
+        let next = match self.ink.pen() {
+            Some((pen_x, pen_y)) => {
+                let size = cursor_display_size();
+                let center = (
+                    pen_x + CURSOR_TIP_TO_CENTER.0 * size,
+                    pen_y + CURSOR_TIP_TO_CENTER.1 * size,
+                );
+                (self.cursor_x, self.cursor_y) = (center.0 / scale, center.1 / scale);
+                self.override_target = Some((
+                    self.cursor_x as i32,
+                    self.cursor_y as i32,
+                    Instant::now() + Duration::from_millis(INK_PEN_REST_MS),
+                ));
+                Some(center)
+            }
+            None => next,
+        };
+
         // Compute the drawable's bounding box for this frame. (x, y) is the
         // visual center (matching hyprland's Drawable convention), so the box
         // is [x - w/2, x + w/2] × [y - h/2, y + h/2]. 2px of padding absorbs
@@ -189,7 +218,7 @@ impl CursorApp {
             y1: y.ceil() as i32 + half_h,
         });
 
-        // Dirty region = union of last-frame sprite + this-frame sprite, or
+        // Dirty region = union of last-frame sprite, this-frame sprite and new ink, or
         // the whole canvas if we just allocated (need to initialize softbuffer).
         let dirty = if needs_alloc {
             Some(DirtyRect {
@@ -199,11 +228,10 @@ impl CursorApp {
                 y1: canvas_h as i32,
             })
         } else {
-            match (self.last_sprite_rect, new_rect) {
-                (None, None) => None,
-                (Some(r), None) | (None, Some(r)) => Some(r),
-                (Some(a), Some(b)) => Some(a.union(b)),
-            }
+            [self.last_sprite_rect, new_rect, ink_rect]
+                .into_iter()
+                .flatten()
+                .reduce(DirtyRect::union)
         };
 
         let present_dirty = if let Some(rect) = dirty {
@@ -211,16 +239,9 @@ impl CursorApp {
             if rect.is_empty() {
                 None
             } else {
-                // Clear the dirty region on the canvas. Zero bytes equals
-                // premultiplied transparent under tiny-skia's RGBA layout.
-                let stride_bytes = canvas_w as usize * 4;
-                let row_start = rect.x0 as usize * 4;
-                let row_end = rect.x1 as usize * 4;
-                let data = canvas.data_mut();
-                for y in rect.y0..rect.y1 {
-                    let row = (y as usize) * stride_bytes;
-                    data[row + row_start..row + row_end].fill(0);
-                }
+                // Reset the dirty region to what's under the cursor: the
+                // drawing, or transparent where there is none.
+                self.ink.copy_to(canvas, rect);
 
                 // Draw the active drawable. tiny-skia handles clipping if it
                 // extends past the canvas edge.
@@ -301,6 +322,7 @@ pub fn cursor(initial_x: i32, initial_y: i32) -> ! {
         override_target: None,
         last_tick: None,
         last_sprite_rect: None,
+        ink: InkLayer::new(),
         was_recording: false,
         frame_count: 0,
         fps_log_start: None,

@@ -109,6 +109,40 @@ pub const AGENT_KEEP_RECENT_SCREENSHOTS: usize = 3;
 /// ↓ snappier turns. multi-tool requests get narrated, not finished.
 pub const INTEGRATION_MAX_TOOL_CALLS: usize = 3;
 
+// ────── Drawing on the screen ──────
+
+/// Output token cap for one drawing. A mark is roughly 50 to 150 tokens.
+/// ↑ room for detailed pictures. a rambling reply takes longer to finish.
+/// ↓ cheaper. pictures can lose their last marks.
+pub const DRAW_MAX_TOKENS: u32 = 4000;
+
+/// Pencil speed, in logical pixels per second.
+/// ↑ drawings finish sooner. harder to follow the pencil.
+/// ↓ more deliberate. simple marks feel slow.
+pub const INK_SPEED: f64 = 1000.0;
+
+/// Longest the pencil may take for everything waiting to be drawn. Big
+/// drawings speed up to fit.
+/// ↑ big drawings stay watchable. the user waits longer for them.
+/// ↓ big drawings appear almost at once.
+pub const INK_MAX_DRAW_SECS: f64 = 5.0;
+
+/// How long the cursor rests at the end of a stroke before going back to the
+/// mouse. Also bridges the gap while the next mark is still streaming.
+/// ↑ no flying off between marks. slower to follow the mouse again.
+/// ↓ returns sooner. may bounce between marks.
+pub const INK_PEN_REST_MS: u64 = 1200;
+
+/// How long a finished drawing stays before it fades.
+/// ↑ more time to talk about it. clutters the screen until cleared by voice.
+/// ↓ cleans up sooner. may vanish while still needed.
+pub const INK_HOLD_MS: u64 = 30_000;
+
+/// Fade-out time.
+/// ↑ gentler exit. repaints the drawing's area for longer.
+/// ↓ snappier. can look like a glitch.
+pub const INK_FADE_MS: u64 = 1200;
+
 // ────── Working context (Tier 0) ──────
 
 /// Recent voice turns kept verbatim in the live working context and replayed

@@ -3,13 +3,14 @@
 //!   2. Classify intent (keyword, then on-device routelet, then Claude only on
 //!      low confidence).
 //!   3. Set up shared per-turn infra (barge-in, TTS pipeline, sentence channel).
-//!   4. Branch on intent: find_action / integration / chat / memory / agent.
+//!   4. Branch on intent: find_action / integration / chat / memory / agent / draw.
 //!   5. Race the branch against barge-in; flush tail text to TTS.
 //!   6. Wait for TTS playback, then return.
 
 use crate::ai_cursor;
 use crate::audio;
 use crate::barge_in::BargeIn;
+use crate::draw_cue::{DrawCue, draw_cue};
 use crate::hotkey;
 use crate::intent::keyword_classify;
 use crate::providers::claude::{Claude, Intent};
@@ -133,6 +134,20 @@ fn run_one_turn(
         return Ok(());
     }
 
+    // Drawing requests are matched by their opening words too, since neither
+    // classifier has a class for them. Wiping the drawing needs no Claude call,
+    // so that turn ends here.
+    let draw_cue = ai_cursor::CAN_DRAW
+        .then(|| draw_cue(&transcript, ai_cursor::drawing_visible()))
+        .flatten();
+    if draw_cue == Some(DrawCue::Clear) {
+        eprintln!("[draw] cleared at {:?}", release_t.elapsed());
+        ai_cursor::clear_drawing();
+        set_cursor_idle();
+        let _ = rt.block_on(screenshot_task);
+        return Ok(());
+    }
+
     // Explicit agent cue: an utterance opening with "peeky agent" routes to
     // the multi-step agent deterministically, before any classifier runs.
     // The agent receives the task with the cue stripped. A bare cue with no
@@ -195,6 +210,12 @@ fn run_one_turn(
             release_t.elapsed()
         );
         Some(Intent::Agent)
+    } else if draw_cue == Some(DrawCue::Draw) {
+        eprintln!(
+            "[classifier] draw cue match at {:?} (overrides classifiers)",
+            release_t.elapsed()
+        );
+        Some(Intent::Draw)
     } else if let Some(i) = keyword_intent {
         eprintln!(
             "[classifier] keyword match → {:?} at {:?} (overrides routelet)",
@@ -477,8 +498,23 @@ fn run_one_turn(
                 )
                 .await
             }
+            Intent::Draw => {
+                run_draw(
+                    claude,
+                    &transcript,
+                    &resized_b64,
+                    x,
+                    y,
+                    w,
+                    h,
+                    release_t,
+                    &early_exit,
+                    &cancel_claude,
+                )
+                .await
+            }
             // Unreachable: `Intent::None` is collapsed into the speak-error path
-            // above, so only the five real intents reach dispatch.
+            // above, so only real intents reach dispatch.
             Intent::None => unreachable!("Intent::None is handled before dispatch"),
         };
         // Record every turn (not just chat) into the working context. Inside the
@@ -590,6 +626,47 @@ async fn run_find_action(
             }
         }
     }
+}
+
+/// Dispatch the drawing path. One Claude call with the screenshot; each mark
+/// goes to the overlay as soon as it finishes streaming.
+#[allow(clippy::too_many_arguments)]
+async fn run_draw(
+    claude: &Claude,
+    transcript: &str,
+    screenshot_b64: &str,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    release_t: std::time::Instant,
+    early_exit: &CancellationToken,
+    cancel_claude: &CancellationToken,
+) -> Option<String> {
+    let mut drawn = false;
+    let on_action = |action| {
+        eprintln!("[draw] {:?}: {:?}", release_t.elapsed(), action);
+        drawn = true;
+        dispatch_action(action, early_exit);
+    };
+    tokio::select! {
+        biased;
+        _ = cancel_claude.cancelled() => {
+            eprintln!("[barge-in] draw aborted at {:?}", release_t.elapsed());
+            return None;
+        }
+        result = claude.draw(
+            transcript, screenshot_b64,
+            x as i64, y as i64, w as i64, h as i64,
+            on_action,
+        ) => {
+            if let Err(e) = result {
+                eprintln!("[draw] failed: {e}");
+            }
+        }
+    }
+    // A connection lost halfway still leaves a drawing, which beats an error.
+    drawn.then(|| "(drew on the screen)".to_string())
 }
 
 /// Dispatch the Chat path. Now includes screenshot for visual context.
@@ -884,6 +961,10 @@ fn dispatch_action(action: crate::providers::claude::Action, early_exit: &Cancel
         Action::SwitchToWindow { target } => {
             set_cursor_idle();
             crate::desktop::switch_to_window(&target);
+        }
+        Action::Draw(mark) => {
+            set_cursor_idle();
+            ai_cursor::draw(mark);
         }
         Action::Integration => {}
     }

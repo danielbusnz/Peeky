@@ -4,7 +4,7 @@ Orientation and rules for humans and agents working in this repo. The first half
 
 ## Overview
 
-Peeky is a voice-controlled AI cursor for Linux, written in Rust. Hold a push-to-talk hotkey, say something, release. The transcript is classified into one of five intents, the matching path runs, and the reply streams back as speech (and, when relevant, the cursor moves or a real click/type fires).
+Peeky is a voice-controlled AI cursor for Linux, written in Rust. Hold a push-to-talk hotkey, say something, release. The transcript is classified into one of five intents (or matched as a drawing request), the matching path runs, and the reply streams back as speech (and, when relevant, the cursor moves or a real click/type fires).
 
 A single voice turn flows like this:
 
@@ -12,7 +12,7 @@ A single voice turn flows like this:
 2. **Audio capture** (`peeky/src/audio/input.rs`) holds a persistent `cpal` mic stream and forwards PCM to the STT channel while the key is held, with a pre-roll ring and a post-release grace window. The thread that owns the stream moves it when the system default mic changes.
 3. **STT** (`peeky/src/providers/stt_deepgram.rs`) streams PCM over a Deepgram websocket and returns the final transcript on release, after a short quiescence wait for multi-segment utterances.
 4. **Classify** (hybrid cascade). An exact-match keyword allowlist (`peeky/src/intent.rs`) catches bare transport commands ("play", "skip") sub-millisecond. Otherwise the on-device routelet classifier (`peeky/src/routelet/`) runs (~5-30ms) and returns an intent with a confidence; a confident, non-`none` result is used directly. Only a low-confidence or `none` (reject) result falls through to the LLM classifier (`peeky/src/providers/claude/classifier.rs`), a forced-tool Claude call spawned in parallel with the screenshot capture so its latency is mostly hidden.
-5. **Dispatch** (`peeky/src/orchestrator.rs`) routes to one of five paths, all under `peeky/src/providers/claude/`: `find_action`, `integration`, `chat`, `memory`, `agent`.
+5. **Dispatch** (`peeky/src/orchestrator.rs`) routes to one of six paths, all under `peeky/src/providers/claude/`: `find_action`, `integration`, `chat`, `memory`, `agent`, `draw`.
 6. **TTS** (`peeky/src/providers/tts_cartesia.rs`). Claude deltas are split into sentences and streamed to Cartesia, which synthesizes PCM into the `rodio` sink. The first flush is permissive (fast first audio); later flushes are strict (natural prosody).
 7. **Barge-in** (`peeky/src/barge_in.rs`). A watchdog polls the hotkey; a re-press mid-turn cancels the in-flight Claude and Cartesia streams so the next turn starts clean.
 
@@ -65,10 +65,11 @@ Pipeline and entry points:
 | --- | --- | --- |
 | `peeky/src/main.rs` | 48 | Thin binary. Builds the session and runs the turn loop. |
 | `peeky/src/lib.rs` | - | Library root. Exposes every subsystem as a public module. |
-| `peeky/src/orchestrator.rs` | 800 | Core loop. One turn: record → classify → dispatch → stream TTS → barge-in. |
+| `peeky/src/orchestrator.rs` | 1152 | Core loop. One turn: record → classify → dispatch → stream TTS → barge-in. |
 | `peeky/src/voice_session.rs` | 64 | Session holder (tokio runtime, mic, audio sink, provider clients, memory), built once at startup. |
 | `peeky/src/intent.rs` | 60 | Exact-match transport-command allowlist (drift guard) and tests. |
-| `peeky/src/tuning.rs` | 52 | Every behavior dial in one place, each with an `↑`/`↓` tradeoff comment. |
+| `peeky/src/draw_cue.rs` | 177 | Opening-word match for drawing requests ("circle X", "write Y on my screen") and for clearing the drawing. |
+| `peeky/src/tuning.rs` | 160 | Every behavior dial in one place, each with an `↑`/`↓` tradeoff comment. |
 
 Claude paths (`peeky/src/providers/claude/`):
 
@@ -76,7 +77,9 @@ Claude paths (`peeky/src/providers/claude/`):
 | --- | --- | --- |
 | `mod.rs` | 152 | Claude client. Auth (proxy vs `PEEKY_ANTHROPIC_DIRECT`), request builder, connection warming. |
 | `classifier.rs` | 246 | LLM fallback classifier. Forced tool call returns the intent enum. |
-| `find_action.rs` | 280 | Point/click/type/scroll from a single screenshot query; action fires mid-stream. |
+| `find_action.rs` | 194 | Point/click/type/scroll from a single screenshot query; action fires mid-stream. |
+| `draw.rs` | 256 | Drawing on the screen. One Sonnet call (Haiku can't compose a picture); each mark reaches the overlay as it streams. |
+| `tool_stream.rs` | 100 | The tool-call SSE loop shared by `find_action` and `draw`. |
 | `integration.rs` | 266 | Service calls. Two-step: pick tool (forced), dispatch, then summarize. |
 | `chat.rs` | 138 | Pure Q&A. No screen, no tools. Injects the user profile from memory. |
 | `memory.rs` | 549 | Store/recall facts in `~/.config/peeky/memory.jsonl`. |
@@ -94,6 +97,8 @@ Providers and I/O:
 | `peeky/src/actions.rs` | Serialized executor draining Claude's input actions to the platform input backend. |
 | `peeky/src/input/`, `desktop/`, `screenshot/`, `mouse_position/` | Platform backends: input injection, window/app management, capture, cursor position. |
 | `peeky/src/ai_cursor/`, `painter.rs` | The blue cursor overlay and its renderer (GTK/cairo on Hyprland). |
+| `peeky/src/ink.rs` | Shapes and the handwriting alphabet as pencil strokes. Pure geometry. |
+| `peeky/src/ai_cursor/ink_layer.rs` | Animates the strokes on the winit overlay, holds the drawing, fades it. |
 | `peeky/src/barge_in.rs` | Re-press watchdog that fires the cancellation token. |
 | `peeky/src/tray.rs` | macOS menu bar icon. |
 
@@ -107,6 +112,7 @@ The non-obvious "why"s. Check these before changing the related behavior.
 - **Proxy by default, per-provider direct opt-out.** Zero keys needed to run. `PEEKY_ANTHROPIC_DIRECT` / `PEEKY_DEEPGRAM_DIRECT` / `PEEKY_CARTESIA_DIRECT` (each with its matching key) bypass the Worker. Mix and match.
 - **Hybrid classify, LLM overlapped with the screenshot.** The keyword allowlist and on-device routelet resolve most turns with no cloud round-trip. When routelet defers (low confidence or the `none` reject class), the LLM classifier call runs in parallel with the screenshot capture/resize so its latency is largely hidden. Voice turns are latency-bound; do not add synchronous work before TTS without checking the budget in `tuning.rs`.
 - **Keyword layer is an exact-match allowlist, not a classifier.** It short-circuits only bare transport commands ("play", "skip", "next track") said as the entire utterance. Everything else, including locator verbs and service names, falls through to routelet, which generalizes across phrasings. A transport word inside a sentence ("play sicko mode") deliberately does not match, so it reaches routelet. The old prefix/substring classifier was removed because it masked routelet and its substring rules misfired on routelet's territory.
+- **Drawing requests are matched by opening words, not classified.** Neither classifier has a drawing class, and no path they can pick is able to draw. `draw_cue` runs before the classifiers. "Clear that" only counts while something is drawn. Hyprland has no ink layer yet (`ai_cursor::CAN_DRAW`), so there these requests keep their old routes.
 - **TTS first flush permissive, later flushes strict.** The first sentence flushes on a clause break (comma/semicolon/colon) once past `TTS_FIRST_FLUSH_MIN_CHARS`, to start audio fast. Once speech is rolling, only `.!?` flush, for natural prosody.
 - **Don't early-cancel on integration actions.** Visual actions (point/click/type) get on-screen feedback, so the Claude stream exits early to cut chatter. Integration actions are silent API calls whose results must flow back for Claude to speak a summary, so they are not cancelled.
 - **Audio devices are followed by polling and heartbeats.** cpal has no default-changed event, and on macOS it pauses the default device's stream on disconnect without calling the error callback. So a mic thread polls the default and reopens a stream that stops delivering, and the speaker sink is checked at the start of each hold. A mic swap waits for the running capture, because its sample rate was already declared to Deepgram.

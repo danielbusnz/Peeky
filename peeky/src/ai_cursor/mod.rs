@@ -28,6 +28,16 @@ pub enum CursorState {
 #[cfg(not(all(target_os = "linux", feature = "hyprland")))]
 mod common;
 
+// Drawings on the overlay. Only the winit overlay can show them so far.
+#[cfg(not(all(target_os = "linux", feature = "hyprland")))]
+mod ink_layer;
+#[cfg(not(all(target_os = "linux", feature = "hyprland")))]
+pub use ink_layer::{clear_drawing, draw, drawing_visible};
+
+/// Whether this overlay can draw. Without it, drawing requests take the normal
+/// routes instead of promising something that never appears.
+pub const CAN_DRAW: bool = cfg!(not(all(target_os = "linux", feature = "hyprland")));
+
 // macOS-specific window configuration (only compiled on macOS)
 #[cfg(target_os = "macos")]
 mod macos;
