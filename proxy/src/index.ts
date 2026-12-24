@@ -27,7 +27,8 @@
 //
 // Why mixed patterns:
 //   Anthropic is HTTP request/response with streaming SSE. We forward bytes
-//   through untouched and charge a flat per-turn token estimate. Cheap.
+//   through untouched and charge a flat per-turn token estimate, plus the
+//   difference when a pricier model used more. Cheap.
 //
 //   Deepgram + Cartesia are WebSocket-only for streaming. Proxying WebSockets
 //   through Workers is hairy (bidirectional forwarding, mid-stream cap

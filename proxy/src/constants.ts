@@ -38,11 +38,23 @@ export const ACCOUNT_DAILY_BUDGET = {
 };
 
 // Per-turn token estimates charged against the Anthropic budget. We charge a
-// flat estimate rather than parsing real usage from the stream (simpler, at the
-// cost of some drift). Sized so the sample demo budget (600k in / 60k out) is
-// roughly 100 turns/day. Switch to parsing the SSE usage if drift matters.
+// flat estimate sized for Haiku, up front, whatever the reply turns out to use.
+// Pricier models are topped up afterwards, see MODEL_COST. Sized so the sample
+// demo budget (600k in / 60k out) is roughly 100 turns/day.
 export const EST_INPUT_TOKENS_PER_TURN = 6_000;
 export const EST_OUTPUT_TOKENS_PER_TURN = 600;
+
+// What a token costs relative to Haiku 4.5 ($1 in / $5 out per million), by
+// model id prefix. Input and output scale alike on every current model. Models
+// above 1 are charged for real usage on top of the flat estimate; see
+// model_cost.ts. Prices: https://platform.claude.com/docs/en/about-claude/pricing
+export const MODEL_COST: [prefix: string, cost: number][] = [
+    ["claude-haiku-", 1],
+    ["claude-sonnet-5", 2],
+];
+// The app uses no other model, so a request for one didn't come from it. Charged
+// like the priciest current model.
+export const MODEL_COST_UNLISTED = 10;
 
 // How long upstream tokens live. The client caches and reuses a token for its
 // lifetime (minting at startup, refreshing before expiry), so one token covers
