@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 ### Added
 
 - Drawing by voice: "circle the play button", "draw an arrow to settings", "draw a cat", "write hello on my screen". The cursor acts as the pencil. Drawings fade after 30 seconds, or right away with "clear the screen" or "erase that". Not on the Hyprland overlay yet.
+- macOS: "Account and Billing" in the menu bar opens sign-in and the upgrade page. Before, that window only appeared once the free turns ran out.
 
 ### Fixed
 

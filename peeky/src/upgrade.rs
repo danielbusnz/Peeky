@@ -82,6 +82,16 @@ async fn launch_signin() {
     run_oauth_flow().await;
 }
 
+/// Open the account window from the menu bar: sign-in, or the plan and billing
+/// page once signed in. Someone who paid on the website needs this to claim
+/// their plan without first using up the free turns.
+#[cfg(target_os = "macos")]
+pub fn open_account_window() {
+    if !open_console_signin() {
+        eprintln!("[upgrade] no console binary found; can't open the account window");
+    }
+}
+
 /// Spawn the console's sign-in window via `PEEKY_SHOW_SIGNIN=1`. The console
 /// runs the OAuth dance and writes the session token file we read. Returns true
 /// once a console binary is found and spawned.

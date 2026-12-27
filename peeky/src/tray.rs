@@ -1,5 +1,6 @@
-//! macOS menu bar icon. Shows the Peeky icon in the top-right menu bar
-//! with a "Quit Peeky" option. Native NSStatusBar integration via tray-icon.
+//! macOS menu bar icon. Shows the Peeky icon in the top-right menu bar with
+//! "Account and Billing" and "Quit Peeky" options. Native NSStatusBar
+//! integration via tray-icon.
 
 #[cfg(target_os = "macos")]
 use tray_icon::{
@@ -11,15 +12,21 @@ use tray_icon::{
 static QUIT_ID: std::sync::OnceLock<tray_icon::menu::MenuId> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "macos")]
+static ACCOUNT_ID: std::sync::OnceLock<tray_icon::menu::MenuId> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-menubar.png");
 
 /// Initialize the menu bar icon. Call once from main thread before event loop.
 #[cfg(target_os = "macos")]
 pub fn init() -> TrayIcon {
+    let account_item = MenuItem::new("Account and Billing…", true, None);
+    let _ = ACCOUNT_ID.set(account_item.id().clone());
     let quit_item = MenuItem::new("Quit Peeky", true, None);
     let _ = QUIT_ID.set(quit_item.id().clone());
 
     let menu = Menu::new();
+    menu.append(&account_item).expect("menu append");
     menu.append(&quit_item).expect("menu append");
 
     // Load the icon from embedded PNG
@@ -41,16 +48,17 @@ fn load_icon() -> Icon {
     Icon::from_rgba(rgba.into_raw(), w, h).expect("icon from rgba")
 }
 
-/// Poll for menu events. Call from event loop. Returns true if quit was clicked.
+/// Poll for menu events. Call from event loop. Opens the account window itself;
+/// returns true if quit was clicked.
 #[cfg(target_os = "macos")]
 pub fn poll() -> bool {
-    if let Ok(event) = MenuEvent::receiver().try_recv()
-        && let Some(quit_id) = QUIT_ID.get()
-        && event.id == *quit_id
-    {
-        return true;
+    let Ok(event) = MenuEvent::receiver().try_recv() else {
+        return false;
+    };
+    if ACCOUNT_ID.get() == Some(&event.id) {
+        crate::upgrade::open_account_window();
     }
-    false
+    QUIT_ID.get() == Some(&event.id)
 }
 
 // No-op stubs for non-macOS platforms

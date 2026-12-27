@@ -100,7 +100,7 @@ Providers and I/O:
 | `peeky/src/ink.rs` | Shapes and the handwriting alphabet as pencil strokes. Pure geometry. |
 | `peeky/src/ai_cursor/ink_layer.rs` | Animates the strokes on the winit overlay, holds the drawing, fades it. |
 | `peeky/src/barge_in.rs` | Re-press watchdog that fires the cancellation token. |
-| `peeky/src/tray.rs` | macOS menu bar icon. |
+| `peeky/src/tray.rs` | macOS menu bar icon: account and billing window, quit. |
 
 Integrations (`peeky/src/integrations/`): `mod.rs` is the registry (`all_tools()` + `dispatch()`); `gmail.rs`, `spotify.rs`, `github.rs`, `youtube.rs`, `health.rs` are the service handlers, each gated on its own credentials.
 
