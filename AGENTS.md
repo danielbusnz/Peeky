@@ -230,8 +230,8 @@ When closing issues via commit:
 
 peeky is a binary crate, not a published library. Releases are:
 
-1. Update `peeky/CHANGELOG.md` under the `## [Unreleased]` section (create if missing).
-2. Bump `version` in `peeky/Cargo.toml`.
+1. In `CHANGELOG.md`, move the `## [Unreleased]` entries under a new version heading.
+2. Bump `version` in `peeky/Cargo.toml` and in `console/src-tauri/tauri.conf.json` (the version macOS shows for the app).
 3. Build a release binary: `cargo build --release --bin peeky`.
 4. Smoke test the binary on the target platform.
 5. Tag the commit (`git tag v0.X.Y`) and push the tag.

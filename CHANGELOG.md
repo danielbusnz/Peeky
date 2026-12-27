@@ -6,10 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-27
+
+First published release since 0.1.20. It includes everything listed under 0.1.21, which was tagged but never published.
+
 ### Added
 
+- Pro plan: the settings window shows your plan. "Upgrade" opens Stripe checkout ($12 a month after a 7-day trial) and "Manage subscription" opens the billing page.
 - Drawing by voice: "circle the play button", "draw an arrow to settings", "draw a cat", "write hello on my screen". The cursor acts as the pencil. Drawings fade after 30 seconds, or right away with "clear the screen" or "erase that". Not on the Hyprland overlay yet.
 - macOS: "Account and Billing" in the menu bar opens sign-in and the upgrade page. Before, that window only appeared once the free turns ran out.
+- Start a request with "peeky agent" to run it as a multi-step task.
+- Type by voice into the focused field on macOS and Linux: "type hello in this box".
+
+### Changed
+
+- Sign-in and settings windows match the look of onboarding.
+- One request can now chain up to three integration steps, such as finding a file and then opening it.
 
 ### Fixed
 
@@ -19,6 +31,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 - macOS: the cursor overlay now shows over fullscreen apps when Peeky runs outside its app bundle, and starting Peeky no longer takes focus from the app in front.
 - macOS: when the free trial runs out, a Peeky run outside its app bundle opens sign-in in the browser instead of starting a second copy of itself.
 - Holding the hotkey without any words being heard now gets a spoken reply instead of silence. Quick taps stay silent, and pressing again cuts any spoken error short.
+- Opening a file by voice brings its app to the front instead of Finder.
+- Microphones that deliver 32-bit integer samples now work.
+- Requests to highlight something on the screen ("can you highlight pets on this PDF, please?") no longer go to an app integration by mistake.
 
 ## [0.1.21] - 2026-06-11
 
