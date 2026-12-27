@@ -21,7 +21,6 @@ First published release since 0.1.20. It includes everything listed under 0.1.21
 ### Changed
 
 - Sign-in and settings windows match the look of onboarding.
-- Retrain the on-device intent router on greeting phrases.
 - One request can now chain up to three integration steps, such as finding a file and then opening it.
 
 ### Fixed
@@ -34,6 +33,7 @@ First published release since 0.1.20. It includes everything listed under 0.1.21
 - Holding the hotkey without any words being heard now gets a spoken reply instead of silence. Quick taps stay silent, and pressing again cuts any spoken error short.
 - Opening a file by voice brings its app to the front instead of Finder.
 - Microphones that deliver 32-bit integer samples now work.
+- Requests to highlight something on the screen ("can you highlight pets on this PDF, please?") no longer go to an app integration by mistake.
 
 ## [0.1.21] - 2026-06-11
 
