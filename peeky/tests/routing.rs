@@ -14,8 +14,8 @@
 //! The golden set is seeded from real session transcripts (2026-06-12,
 //! the night the lease demo was filmed). When a routelet retrain shifts a
 //! boundary, this suite says whether the shift broke a known-good phrase.
-//! Known misroutes that the next retrain must fix live in the #[ignore]
-//! tests at the bottom; run them with `cargo test -- --ignored`.
+//! A misroute the next retrain must fix goes at the bottom as an #[ignore]
+//! test; run those with `cargo test -- --ignored`.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -161,12 +161,24 @@ fn memory_phrases_do_not_confidently_misroute() {
     }
 }
 
-// ────── known misroutes: the next retrain's worklist ──────
-// These FAIL on the shipped model and document real bugs observed live.
-// Unignore each one when a retrain fixes it. Run with `cargo test -- --ignored`.
+// ────── routelet golden set: former misroutes ──────
+// Each of these was confidently wrong on a shipped model. They guard the next
+// retrain, and catch an older model being put back.
 
 #[test]
-#[ignore = "shipped model says Integration 0.99; needs type-action vocab in retrain"]
+fn screen_capability_questions_do_not_confidently_misroute() {
+    // PR 89: "Can you see my screen?" went to FindAction and the turn died
+    // silently. The other two are from routelet's boundary eval.
+    for phrase in [
+        "Can you see my screen?",
+        "do you see whats on my display",
+        "you can see my screen right?",
+    ] {
+        assert_no_confident_misroute(phrase, &[Intent::Chat]);
+    }
+}
+
+#[test]
 fn typing_with_deictic_here_is_a_screen_action() {
     // Live transcript 2026-06-12: routed Integration at 0.99, model
     // improvised clipboard_write because that path cannot type.
@@ -177,10 +189,31 @@ fn typing_with_deictic_here_is_a_screen_action() {
 }
 
 #[test]
-#[ignore = "shipped model picks Integration for a truncated fragment; should defer"]
-fn truncated_fragments_should_defer_not_guess() {
+fn truncated_fragments_do_not_confidently_misroute() {
     // Live transcript 2026-06-12: STT cut the utterance at "Can you
     // highlight"; routelet confidently sent it to Integration, which
-    // picked safari_list_tabs. Fragments with no object should defer.
+    // picked safari_list_tabs.
     assert_no_confident_misroute("Can you highlight", &[Intent::FindAction]);
+}
+
+// Deferring always passes the tests above, so a model that is unsure of
+// everything would pass them all. This one fails it.
+#[test]
+fn everyday_commands_stay_on_device() {
+    for (phrase, expected) in [
+        ("click the blue button", Intent::FindAction),
+        ("Can you highlight the word pets", Intent::FindAction),
+        ("check my email", Intent::Integration),
+        ("play some lofi on spotify", Intent::Integration),
+        ("explain how rust ownership works", Intent::Chat),
+        ("remember my name is Daniel", Intent::Memory),
+    ] {
+        let (intent, conf) = routelet()
+            .classify_with_confidence(phrase)
+            .expect("routelet returns a prediction");
+        assert!(
+            intent == expected && conf >= ROUTELET_CONFIDENCE_THRESHOLD,
+            "{phrase:?} -> {intent:?} (conf {conf:.2}), expected {expected:?} on-device"
+        );
+    }
 }

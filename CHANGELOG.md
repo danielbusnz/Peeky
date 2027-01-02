@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). peeky f
 
 ## [Unreleased]
 
+### Fixed
+
+- Retrain routelet so screen questions ("can you see my screen?") route to chat again, and highlight and type requests ("can you highlight pets on this PDF, please?") route to the screen path. The 4-class model from 0.1.20 had been replaced on main by an older one.
+
 ## [0.1.21] - 2026-06-11
 
 ### Changed
