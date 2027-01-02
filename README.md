@@ -26,6 +26,10 @@ Then I gave it hands. Clicky points. Peeky points, clicks, types, scrolls, and r
 
 The part I care about most: Peeky's cursor is its own, separate from yours. You watch every move before it happens. Ask it to do the work, or ask it to show you where to click.
 
+## How it was built
+
+Most of Peeky's code was written with Claude. I guided the work and care a lot about how it turned out, but I did not write the code by hand.
+
 ## Get started (macOS)
 
 Go to **[getpeeky.ai](https://getpeeky.ai)**, download (enter your email for more free access), drag **Peeky** into Applications, and launch it. First launch walks you through the free trial (or your own keys) and your push-to-talk hotkey.
