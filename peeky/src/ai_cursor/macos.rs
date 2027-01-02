@@ -89,8 +89,9 @@ pub unsafe fn configure_window_transparency(window: &Arc<Window>) {
     // Click-through: mouse events pass through to apps below
     let _: () = msg_send![ns_window, setIgnoresMouseEvents: Bool::YES];
 
-    // Use screenSaver level (1000) - same as Clicky. With proper LSUIElement
-    // in Info.plist, this is sufficient for fullscreen overlay.
+    // Use screenSaver level (1000) - same as Clicky. Together with the
+    // accessory activation policy (platform::event_loop) and the collection
+    // behavior below, this is sufficient for fullscreen overlay.
     const NS_SCREEN_SAVER_WINDOW_LEVEL: i64 = 1000;
     let _: () = msg_send![ns_window, setLevel: NS_SCREEN_SAVER_WINDOW_LEVEL];
 

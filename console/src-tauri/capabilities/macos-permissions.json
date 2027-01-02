@@ -1,8 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "macos-permissions",
-  "description": "Onboarding-only TCC permission prompts on macOS: microphone, screen recording, and accessibility. Requested before the agent spawns so it starts with access.",
+  "description": "Onboarding-only TCC permission prompts on macOS: microphone and accessibility. Requested before the agent spawns so it starts with access. The agent requests screen recording itself.",
   "platforms": ["macOS"],
-  "windows": ["main"],
-  "permissions": ["macos-permissions:default"]
+  "windows": ["onboarding"],
+  "permissions": [
+    "macos-permissions:allow-check-microphone-permission",
+    "macos-permissions:allow-request-microphone-permission",
+    "macos-permissions:allow-check-accessibility-permission",
+    "macos-permissions:allow-request-accessibility-permission"
+  ]
 }
